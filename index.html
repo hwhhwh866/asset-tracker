@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="資產記錄">
+<meta name="theme-color" content="#0b1220">
+<title>資產記錄程式</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang HK","Microsoft JhengHei",sans-serif;background:#0b1220;color:#e8eef7;padding-bottom:84px}
+header{padding:20px 16px 8px}h1{font-size:22px;margin:0}.sub{color:#93a4bb;font-size:13px;margin-top:4px}
+main{padding:8px 16px;max-width:760px;margin:0 auto}
+.card{background:#131e33;border:1px solid #22314f;border-radius:16px;padding:16px;margin:12px 0}
+.big{font-size:32px;font-weight:700}.label{color:#93a4bb;font-size:13px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.pos{color:#2ee59d}.neg{color:#ff6b7a}.muted{color:#93a4bb;font-size:13px}
+.bar{height:10px;background:#22314f;border-radius:6px;overflow:hidden;display:flex;margin:10px 0}
+.bar div{height:100%}
+button{background:#1d2c49;color:#e8eef7;border:1px solid #2c4066;border-radius:12px;padding:10px 14px;font-size:15px;cursor:pointer}
+button.primary{background:#16a34a;border-color:#16a34a;color:#fff;font-weight:600;width:100%;padding:14px}
+button.danger{background:#3a1620;border-color:#7a2436;color:#ff8b98}
+button.small{padding:6px 10px;font-size:13px}
+nav{position:fixed;bottom:0;left:0;right:0;background:rgba(11,18,32,.96);border-top:1px solid #22314f;display:flex;padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;background:none;border:none;border-radius:0;padding:12px 0 14px;color:#93a4bb;font-size:14px}
+nav button.active{color:#2ee59d;font-weight:700}
+.item{border-top:1px solid #22314f;padding:12px 0}.item:first-child{border-top:none}
+input,select,textarea{width:100%;background:#0b1220;color:#e8eef7;border:1px solid #2c4066;border-radius:10px;padding:11px;font-size:16px;margin:4px 0 12px}
+label{font-size:13px;color:#93a4bb}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.7);display:none;overflow:auto;z-index:10}
+.modal.open{display:block}
+.sheet{background:#131e33;margin:24px 12px;border-radius:18px;padding:18px;max-width:640px}
+@media(min-width:700px){.sheet{margin:40px auto}}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.chips button.active{background:#16a34a;border-color:#16a34a;color:#fff}
+h2{font-size:17px;margin:4px 0 8px}h3{font-size:15px;margin:16px 0 6px}
+</style>
+</head>
+<body>
+<header><h1>資產記錄程式</h1><div class="sub">數據只保存在你部裝置，請定期匯出備份</div></header>
+<main id="app"></main>
+<nav id="nav"></nav>
+<div class="modal" id="modal"><div class="sheet" id="sheet"></div></div>
+<script>
+"use strict";
+const KEY="assetTrackerWebV1";
+const CUR=["HKD","USD","CNY","JPY","TWD","EUR","GBP","AUD","CAD","SGD","KRW","THB","MYR","CHF","NZD","MOP","USDT"];
+const CURN={HKD:"港幣",USD:"美元",CNY:"人民幣",JPY:"日圓",TWD:"台幣",EUR:"歐元",GBP:"英鎊",AUD:"澳元",CAD:"加元",SGD:"新加坡元",KRW:"韓圜",THB:"泰銖",MYR:"令吉",CHF:"瑞郎",NZD:"紐元",MOP:"澳門幣",USDT:"USDT"};
+const KINDS={stock:"股票",crypto:"加密貨幣",bank:"銀行存款",cash:"現金",card:"收藏卡牌",other:"其他資產"};
+const COLORS={stock:"#38bdf8",crypto:"#f59e0b",bank:"#2ee59d",cash:"#a3e635",card:"#e879f9",other:"#94a3b8"};
+const DEFAULT_FX={HKD:1,USD:7.8,CNY:1.08,JPY:0.05,TWD:0.24,EUR:8.5,GBP:10,AUD:5.1,CAD:5.6,SGD:5.9,KRW:0.0056,THB:0.23,MYR:1.75,CHF:8.8,NZD:4.7,MOP:0.97,USDT:7.8};
+let db=load();let tab="home";let kindFilter="all";
+function load(){try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&d.holdings)return d;}catch(e){}
+return{holdings:[],loans:[],transactions:[],fx:Object.assign({},DEFAULT_FX),fxManual:{},fxUpdated:""};}
+function save(){localStorage.setItem(KEY,JSON.stringify(db));}
+function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,7);}
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function fx(c){return db.fxManual[c]||db.fx[c]||1;}
+function fmt(n){return "HK$"+Math.round(n).toLocaleString("en-HK");}
+function fmt2(n){return "HK$"+Number(n).toLocaleString("en-HK",{minimumFractionDigits:2,maximumFractionDigits:2});}
+function num(n){return Number(n||0).toLocaleString("en-HK",{maximumFractionDigits:4});}
+function holdValue(h){return (Number(h.qty)||0)*(Number(h.price)||0)*fx(h.currency);}
+function holdCost(h){return h.cost===""||h.cost==null?null:(Number(h.qty)||0)*Number(h.cost)*fx(h.costCurrency||"HKD");}
+function loanAccrued(l){const p=Number(l.principal)||0,r=(Number(l.rate)||0)/100;if(!p||!r||l.mode==="none")return 0;
+const days=Math.max(0,Math.floor((Date.now()-new Date(l.startDate||Date.now()).getTime())/86400000));
+if(l.mode==="monthly"){const months=Math.floor(days/30);return p*r/12*months;}
+return p*r/365*days;}
+function loanOwedHKD(l){return ((Number(l.principal)||0)+loanAccrued(l))*fx(l.currency);}
+function totals(){let assets=0;const byKind={};Object.keys(KINDS).forEach(k=>byKind[k]=0);
+db.holdings.forEach(h=>{const v=holdValue(h);assets+=v;byKind[h.kind]=(byKind[h.kind]||0)+v;});
+let liab=0;db.loans.forEach(l=>liab+=loanOwedHKD(l));
+return{assets,liab,net:assets-liab,byKind};}
+async function refreshFX(silent){try{const res=await fetch("https://open.er-api.com/v6/latest/HKD");const j=await res.json();
+if(j&&j.rates){CUR.forEach(c=>{if(c==="HKD")db.fx[c]=1;else if(c==="USDT")db.fx[c]=j.rates.USD?1/j.rates.USD:db.fx[c];
+else if(j.rates[c])db.fx[c]=1/j.rates[c];});db.fxUpdated=new Date().toLocaleString("zh-HK");save();render();
+if(!silent)alert("匯率已更新");return;}}catch(e){}
+if(!silent)alert("未能取得最新匯率，繼續使用上次匯率，可在設定手動覆寫。");}
+function curOptions(sel){return CUR.map(c=>'<option value="'+c+'"'+(c===sel?" selected":"")+'>'+c+" "+CURN[c]+"</option>").join("");}
+function openSheet(html){document.getElementById("sheet").innerHTML=html;document.getElementById("modal").classList.add("open");}
+function closeSheet(){document.getElementById("modal").classList.remove("open");}
+document.getElementById("modal").addEventListener("click",e=>{if(e.target.id==="modal")closeSheet();});
+function field(label,id,val,type,step){return "<label>"+label+'</label><input id="f_'+id+'" type="'+(type||"text")+'" '+(step?'step="'+step+'"':"")+' value="'+esc(val==null?"":val)+'">';}
+function selField(label,id,options){return "<label>"+label+'</label><select id="f_'+id+'">'+options+"</select>";}
+function val(id){return document.getElementById("f_"+id).value.trim();}
+
+function holdingForm(h,kind){
+h=h||{kind:kind||"stock",qty:1,currency:"HKD",costCurrency:"HKD"};
+const isCard=h.kind==="card",isAmt=["bank","cash","other"].includes(h.kind);
+let html="<h2>"+(h.id?"編輯":"加入")+KINDS[h.kind]+"</h2>";
+html+=field(isCard?"卡名":"名稱","name",h.name);
+if(isCard){html+='<div class="grid"><div>'+field("系列 / 卡包","set",h.set)+"</div><div>"+field("卡號","number",h.number)+"</div></div>";
+html+='<div class="grid"><div>'+field("稀有度","rarity",h.rarity)+"</div><div>"+field("語言版本","language",h.language||"日文")+"</div></div>";
+html+=field("評級 / 品相（例如 PSA 10）","grade",h.grade);}
+html+='<div class="grid"><div>'+field(isCard?"數量（張）":isAmt?"數量（通常填 1）":"數量","qty",h.qty,"number","any")+"</div>";
+html+="<div>"+selField(isCard?"估值貨幣":"貨幣","currency",curOptions(h.currency))+"</div></div>";
+html+='<div class="grid"><div>'+field(isCard?"每張估計現值":isAmt?"金額":"現價（每單位）","price",h.price,"number","any")+"</div>";
+html+="<div>"+field(isCard?"每張買入成本（可選）":"買入成本（每單位，可選）","cost",h.cost,"number","any")+"</div></div>";
+html+=selField("買入成本貨幣","costCurrency",curOptions(h.costCurrency||"HKD"));
+if(isCard){html+='<div class="grid"><div>'+selField("估價來源","source",["SNKRDUNK","PriceCharting","TCGplayer","eBay 已售出","其他"].map(s=>'<option'+(s===h.source?" selected":"")+">"+s+"</option>").join(""))+"</div>";
+html+="<div>"+field("估價日期","valueDate",h.valueDate||new Date().toISOString().slice(0,10),"date")+"</div></div>";
+html+='<p class="muted">查價指引：英文卡用 PriceCharting（分評級）／TCGplayer Market Price／eBay 已售出；日版卡用 SNKRDUNK 成交紀錄。用成交價，唔好用掛單價；賺蝕同回報率以港幣計算。</p>';}
+html+=field("備註","note",h.note);
+html+='<button class="primary" onclick="saveHolding(\''+(h.id||"")+"','"+h.kind+'\')">儲存</button> ';
+html+='<button onclick="closeSheet()" style="width:100%;margin-top:10px">取消</button>';
+if(h.id)html+='<button class="danger" style="width:100%;margin-top:10px" onclick="delItem(\'holdings\',\''+h.id+'\')">刪除</button>';
+openSheet(html);}
+function saveHolding(id,kind){const name=val("name");if(!name){alert("請填名稱");return;}
+const h={id:id||uid(),kind,name,qty:Number(val("qty"))||0,price:Number(val("price"))||0,currency:val("currency"),
+cost:val("cost")===""?"":Number(val("cost")),costCurrency:val("costCurrency"),note:val("note")};
+if(kind==="card"){h.set=val("set");h.number=val("number");h.rarity=val("rarity");h.language=val("language");
+h.grade=val("grade");h.source=val("source");h.valueDate=val("valueDate");}
+const i=db.holdings.findIndex(x=>x.id===h.id);if(i>=0)db.holdings[i]=h;else db.holdings.push(h);
+save();closeSheet();render();}
+function delItem(coll,id){if(!confirm("確定刪除？"))return;db[coll]=db[coll].filter(x=>x.id!==id);save();closeSheet();render();}
+
+function loanForm(l){l=l||{currency:"HKD",rate:"",mode:"daily",startDate:new Date().toISOString().slice(0,10)};
+let html="<h2>"+(l.id?"編輯貸款":"加入貸款")+"</h2>";
+html+='<button style="width:100%;margin-bottom:12px" onclick="futuPreset()">富途牛牛融資預設（年利率 4.8%，每日計息）</button>';
+html+=field("貸款名稱","name",l.name)+field("貸款機構","lender",l.lender);
+html+='<div class="grid"><div>'+field("尚欠本金","principal",l.principal,"number","any")+"</div><div>"+selField("貨幣","currency",curOptions(l.currency))+"</div></div>";
+html+='<div class="grid"><div>'+field("年利率 %","rate",l.rate,"number","any")+"</div><div>"+selField("計息方式","mode",
+[["daily","每日收取"],["monthly","每月收取"],["none","不計息"]].map(o=>'<option value="'+o[0]+'"'+(o[0]===l.mode?" selected":"")+">"+o[1]+"</option>").join(""))+"</div></div>";
+html+=field("計息開始日","startDate",l.startDate,"date");
+html+='<p class="muted">每日利息 = 本金 × 年利率 ÷ 365，累計利息自動計入總負債。</p>';
+html+='<button class="primary" onclick="saveLoan(\''+(l.id||"")+'\')">儲存</button>';
+html+='<button onclick="closeSheet()" style="width:100%;margin-top:10px">取消</button>';
+if(l.id){html+='<button style="width:100%;margin-top:10px" onclick="settleLoan(\''+l.id+'\')">結算累計利息（併入本金）</button>';
+html+='<button class="danger" style="width:100%;margin-top:10px" onclick="delItem(\'loans\',\''+l.id+'\')">刪除</button>';}
+openSheet(html);}
+function futuPreset(){document.getElementById("f_name").value="富途牛牛融資";document.getElementById("f_lender").value="富途牛牛";
+document.getElementById("f_rate").value="4.8";document.getElementById("f_mode").value="daily";
+document.getElementById("f_startDate").value=new Date().toISOString().slice(0,10);}
+function saveLoan(id){const name=val("name");if(!name){alert("請填貸款名稱");return;}
+const l={id:id||uid(),name,lender:val("lender"),principal:Number(val("principal"))||0,currency:val("currency"),
+rate:Number(val("rate"))||0,mode:val("mode"),startDate:val("startDate")};
+const i=db.loans.findIndex(x=>x.id===l.id);if(i>=0)db.loans[i]=l;else db.loans.push(l);save();closeSheet();render();}
+function settleLoan(id){const l=db.loans.find(x=>x.id===id);if(!l)return;const acc=loanAccrued(l);
+if(!confirm("將累計利息 "+num(acc)+" "+l.currency+" 併入本金？"))return;
+l.principal=(Number(l.principal)||0)+acc;l.startDate=new Date().toISOString().slice(0,10);
+db.transactions.unshift({id:uid(),date:l.startDate,type:"expense",category:"貸款利息",amount:acc,currency:l.currency,note:l.name+" 結算利息"});
+save();closeSheet();render();}
+
+function txForm(t){t=t||{date:new Date().toISOString().slice(0,10),type:"expense",currency:"HKD"};
+let html="<h2>"+(t.id?"編輯紀錄":"加入紀錄")+"</h2>"+field("日期","date",t.date,"date");
+html+=selField("類型","type",[["income","收入"],["expense","支出"]].map(o=>'<option value="'+o[0]+'"'+(o[0]===t.type?" selected":"")+">"+o[1]+"</option>").join(""));
+html+=field("分類","category",t.category);
+html+='<div class="grid"><div>'+field("金額","amount",t.amount,"number","any")+"</div><div>"+selField("貨幣","currency",curOptions(t.currency))+"</div></div>";
+html+=field("備註","note",t.note);
+html+='<button class="primary" onclick="saveTx(\''+(t.id||"")+'\')">儲存</button><button onclick="closeSheet()" style="width:100%;margin-top:10px">取消</button>';
+if(t.id)html+='<button class="danger" style="width:100%;margin-top:10px" onclick="delItem(\'transactions\',\''+t.id+'\')">刪除</button>';
+openSheet(html);}
+function saveTx(id){const t={id:id||uid(),date:val("date"),type:val("type"),category:val("category"),
+amount:Number(val("amount"))||0,currency:val("currency"),note:val("note")};
+const i=db.transactions.findIndex(x=>x.id===t.id);if(i>=0)db.transactions[i]=t;else db.transactions.push(t);
+db.transactions.sort((a,b)=>b.date.localeCompare(a.date));save();closeSheet();render();}
+
+function plHtml(h){const c=holdCost(h);if(c===null||c===0)return "";const v=holdValue(h),d=v-c,p=d/c*100;
+return '<div class="'+(d>=0?"pos":"neg")+'">'+(d>=0?"+":"−")+fmt(Math.abs(d))+" ("+(d>=0?"+":"")+p.toFixed(1)+"%)</div>";}
+function renderHome(t){let bar="",rows="";
+Object.keys(KINDS).forEach(k=>{const v=t.byKind[k];if(v>0&&t.assets>0)bar+='<div style="background:'+COLORS[k]+";width:"+(v/t.assets*100)+'%"></div>';
+rows+='<div class="row item"><span>'+KINDS[k]+'</span><span>'+fmt(v)+(t.assets>0?' <span class="muted">'+(v/t.assets*100).toFixed(1)+"%</span>":"")+"</span></div>";});
+return '<div class="card"><div class="label">淨資產（港幣）</div><div class="big">'+fmt(t.net)+"</div>"+
+'<div class="grid" style="margin-top:12px"><div><div class="label">總資產</div><div>'+fmt(t.assets)+'</div></div>'+
+'<div><div class="label">總負債</div><div class="neg">'+fmt(t.liab)+"</div></div></div></div>"+
+'<div class="card"><h2>資產分佈</h2><div class="bar">'+bar+"</div>"+rows+"</div>"+
+'<div class="card"><div class="row"><div><h2>匯率</h2><div class="muted">1 USD = '+fmt2(fx("USD"))+" · 1 CNY = "+fmt2(fx("CNY"))+
+(db.fxUpdated?"<br>更新："+esc(db.fxUpdated):"")+'</div></div><button class="small" onclick="refreshFX(false)">更新匯率</button></div></div>'+
+'<div class="card"><h2>快速加入</h2><div class="chips">'+Object.keys(KINDS).map(k=>'<button onclick="holdingForm(null,\''+k+'\')">＋ '+KINDS[k]+"</button>").join("")+
+'<button onclick="loanForm(null)">＋ 貸款</button></div></div>';}
+function renderAssets(){let html='<div class="chips"><button class="'+(kindFilter==="all"?"active":"")+'" onclick="kindFilter=\'all\';render()">全部</button>'+
+Object.keys(KINDS).map(k=>'<button class="'+(kindFilter===k?"active":"")+'" onclick="kindFilter=\''+k+'\';render()">'+KINDS[k]+"</button>").join("")+"</div>";
+html+='<div class="chips">'+Object.keys(KINDS).map(k=>'<button onclick="holdingForm(null,\''+k+'\')">＋ '+KINDS[k]+"</button>").join("")+"</div>";
+const list=db.holdings.filter(h=>kindFilter==="all"||h.kind===kindFilter);
+if(!list.length)html+='<div class="card muted">未有資產，撳上面按鈕加入。</div>';
+list.forEach(h=>{const v=holdValue(h);
+html+='<div class="card" onclick="holdingForm(db.holdings.find(x=>x.id===\''+h.id+'\'))"><div class="row"><div><b>'+esc(h.name)+'</b> <span class="muted">'+KINDS[h.kind]+"</span>"+
+'<div class="muted">'+num(h.qty)+" × "+num(h.price)+" "+h.currency+(h.currency!=="HKD"?" ≈ "+fmt(v):"")+"</div>"+
+(h.kind==="card"?'<div class="muted">'+esc([h.set,h.number,h.rarity,h.language,h.grade].filter(Boolean).join(" · "))+
+(h.source?"<br>估價來源 "+esc(h.source)+(h.valueDate?" · "+esc(h.valueDate):""):"")+"</div>":"")+
+(h.note?'<div class="muted">'+esc(h.note)+"</div>":"")+'</div><div style="text-align:right"><b>'+fmt(v)+"</b>"+plHtml(h)+"</div></div></div>";});
+return html;}
+function renderLoans(){let html='<button class="primary" onclick="loanForm(null)">＋ 加入貸款</button>';
+if(!db.loans.length)html+='<div class="card muted">未有貸款。</div>';
+db.loans.forEach(l=>{const acc=loanAccrued(l),daily=(Number(l.principal)||0)*(Number(l.rate)||0)/100/365;
+html+='<div class="card" onclick="loanForm(db.loans.find(x=>x.id===\''+l.id+'\'))"><div class="row"><div><b>'+esc(l.name)+'</b>'+
+'<div class="muted">'+esc(l.lender||"")+" · 本金 "+num(l.principal)+" "+l.currency+" · 年利率 "+num(l.rate)+"%</div>"+
+'<div class="muted">每日利息 '+num(daily)+" "+l.currency+" · 累計利息 "+num(acc)+" "+l.currency+"</div></div>"+
+'<div style="text-align:right"><b class="neg">'+fmt(loanOwedHKD(l))+'</b><div class="muted">連利息總欠</div></div></div></div>';});
+return html;}
+function renderTx(){let html='<button class="primary" onclick="txForm(null)">＋ 加入紀錄</button>';
+const now=new Date(),ym=now.toISOString().slice(0,7);let inc=0,exp=0;
+db.transactions.forEach(t=>{if((t.date||"").startsWith(ym)){const v=(Number(t.amount)||0)*fx(t.currency);if(t.type==="income")inc+=v;else exp+=v;}});
+html+='<div class="card"><h2>本月流入流出</h2><div class="row"><span>收入</span><span class="pos">'+fmt(inc)+'</span></div><div class="row"><span>支出</span><span class="neg">'+fmt(exp)+"</span></div></div>";
+if(!db.transactions.length)html+='<div class="card muted">未有紀錄。</div>';
+db.transactions.forEach(t=>{const v=(Number(t.amount)||0)*fx(t.currency);
+html+='<div class="card" onclick="txForm(db.transactions.find(x=>x.id===\''+t.id+'\'))"><div class="row"><div><b>'+esc(t.category||(t.type==="income"?"收入":"支出"))+'</b>'+
+'<div class="muted">'+esc(t.date)+" · "+num(t.amount)+" "+t.currency+(t.note?" · "+esc(t.note):"")+'</div></div>'+
+'<b class="'+(t.type==="income"?"pos":"neg")+'">'+(t.type==="income"?"+":"−")+fmt(v)+"</b></div></div>";});
+return html;}
+function renderSettings(){let html='<div class="card"><h2>備份</h2><p class="muted">數據保存在此裝置瀏覽器。換手機或清除瀏覽器數據前，請先匯出備份。</p>'+
+'<button class="primary" onclick="exportJSON()">匯出 JSON 備份</button>'+
+'<label style="display:block;margin-top:14px">匯入 JSON 備份<input type="file" accept=".json,application/json" onchange="importJSON(this)"></label></div>';
+html+='<div class="card"><h2>匯率設定</h2><p class="muted">自動匯率來源 open.er-api.com'+(db.fxUpdated?"，更新於 "+esc(db.fxUpdated):"")+'。手動填寫會覆寫自動匯率，留空回復自動。</p>'+
+'<button onclick="refreshFX(false)">立即更新匯率</button>';
+CUR.filter(c=>c!=="HKD").forEach(c=>{html+="<label>1 "+c+" "+CURN[c]+" = HK$（自動 "+fx(c).toFixed(6)+'）</label><input id="fx_'+c+'" type="number" step="any" value="'+(db.fxManual[c]||"")+'" placeholder="留空用自動">';});
+html+='<button class="primary" onclick="saveFxManual()">儲存手動匯率</button></div>';
+html+='<div class="card"><h2>加入手機桌面</h2><p class="muted">iPhone：用 Safari 開此頁，撳「分享」→「加入主畫面」。Android：用 Chrome 開此頁，撳選單 →「加入主畫面／安裝應用程式」。</p></div>';
+html+='<div class="card"><h2>危險區</h2><button class="danger" onclick="clearAll()">清除全部數據</button></div>';
+return html;}
+function saveFxManual(){CUR.filter(c=>c!=="HKD").forEach(c=>{const v=document.getElementById("fx_"+c).value;
+if(v==="")delete db.fxManual[c];else db.fxManual[c]=Number(v);});save();render();alert("已儲存");}
+function exportJSON(){const blob=new Blob([JSON.stringify(db,null,2)],{type:"application/json"});
+const a=document.createElement("a");a.href=URL.createObjectURL(blob);
+a.download="asset-tracker-backup-"+new Date().toISOString().slice(0,10)+".json";a.click();URL.revokeObjectURL(a.href);}
+function importJSON(input){const f=input.files[0];if(!f)return;const r=new FileReader();
+r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.holdings||!d.loans)throw 0;
+if(!confirm("匯入會覆蓋現有數據，確定？"))return;db=d;save();render();alert("匯入完成");}catch(e){alert("檔案格式不正確");}};
+r.readAsText(f);}
+function clearAll(){if(!confirm("確定清除全部數據？此操作不可還原。"))return;
+localStorage.removeItem(KEY);db=load();render();}
+function render(){const t=totals();
+document.getElementById("app").innerHTML=tab==="home"?renderHome(t):tab==="assets"?renderAssets():
+tab==="loans"?renderLoans():tab==="tx"?renderTx():renderSettings();
+const tabs=[["home","總覽"],["assets","資產"],["loans","貸款"],["tx","紀錄"],["settings","設定"]];
+document.getElementById("nav").innerHTML=tabs.map(x=>'<button class="'+(tab===x[0]?"active":"")+'" onclick="tab=\''+x[0]+'\';render()">'+x[1]+"</button>").join("");
+window.scrollTo(0,0);}
+render();refreshFX(true);
+</script>
+</body>
+</html>
