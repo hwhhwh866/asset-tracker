@@ -37,6 +37,11 @@ label{font-size:13px;color:#93a4bb}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
 .chips button.active{background:#16a34a;border-color:#16a34a;color:#fff}
 h2{font-size:17px;margin:4px 0 8px}h3{font-size:15px;margin:16px 0 6px}
+.thumb{width:56px;height:56px;object-fit:cover;border-radius:10px;border:1px solid #2c4066;flex:none}
+.photopreview{width:100%;max-height:320px;object-fit:contain;background:#0b1220;border:1px solid #2c4066;border-radius:12px;margin:6px 0}
+.photobtns{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 4px}
+.photobtns label{background:#1d2c49;color:#e8eef7;border:1px solid #2c4066;border-radius:12px;padding:10px 14px;font-size:15px;cursor:pointer}
+.photobtns input{display:none}
 </style>
 </head>
 <body>
@@ -52,10 +57,11 @@ const CURN={HKD:"港幣",USD:"美元",CNY:"人民幣",JPY:"日圓",TWD:"台幣",
 const KINDS={stock:"股票",crypto:"加密貨幣",bank:"銀行存款",cash:"現金",card:"收藏卡牌",other:"其他資產"};
 const COLORS={stock:"#38bdf8",crypto:"#f59e0b",bank:"#2ee59d",cash:"#a3e635",card:"#e879f9",other:"#94a3b8"};
 const DEFAULT_FX={HKD:1,USD:7.8,CNY:1.08,JPY:0.05,TWD:0.24,EUR:8.5,GBP:10,AUD:5.1,CAD:5.6,SGD:5.9,KRW:0.0056,THB:0.23,MYR:1.75,CHF:8.8,NZD:4.7,MOP:0.97,USDT:7.8};
-let db=load();let tab="home";let kindFilter="all";
+let db=load();let tab="home";let kindFilter="all";let formPhoto="";
 function load(){try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&d.holdings)return d;}catch(e){}
 return{holdings:[],loans:[],transactions:[],fx:Object.assign({},DEFAULT_FX),fxManual:{},fxUpdated:""};}
-function save(){localStorage.setItem(KEY,JSON.stringify(db));}
+function save(quiet){try{localStorage.setItem(KEY,JSON.stringify(db));return true;}
+catch(e){if(!quiet)alert("儲存失敗：裝置儲存空間不足，相片可能太大。請刪除部分相片或先匯出備份。");return false;}}
 function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,7);}
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function fx(c){return db.fxManual[c]||db.fx[c]||1;}
@@ -75,7 +81,7 @@ let liab=0;db.loans.forEach(l=>liab+=loanOwedHKD(l));
 return{assets,liab,net:assets-liab,byKind};}
 async function refreshFX(silent){try{const res=await fetch("https://open.er-api.com/v6/latest/HKD");const j=await res.json();
 if(j&&j.rates){CUR.forEach(c=>{if(c==="HKD")db.fx[c]=1;else if(c==="USDT")db.fx[c]=j.rates.USD?1/j.rates.USD:db.fx[c];
-else if(j.rates[c])db.fx[c]=1/j.rates[c];});db.fxUpdated=new Date().toLocaleString("zh-HK");save();render();
+else if(j.rates[c])db.fx[c]=1/j.rates[c];});db.fxUpdated=new Date().toLocaleString("zh-HK");save(true);render();
 if(!silent)alert("匯率已更新");return;}}catch(e){}
 if(!silent)alert("未能取得最新匯率，繼續使用上次匯率，可在設定手動覆寫。");}
 function curOptions(sel){return CUR.map(c=>'<option value="'+c+'"'+(c===sel?" selected":"")+'>'+c+" "+CURN[c]+"</option>").join("");}
@@ -93,7 +99,10 @@ let html="<h2>"+(h.id?"編輯":"加入")+KINDS[h.kind]+"</h2>";
 html+=field(isCard?"卡名":"名稱","name",h.name);
 if(isCard){html+='<div class="grid"><div>'+field("系列 / 卡包","set",h.set)+"</div><div>"+field("卡號","number",h.number)+"</div></div>";
 html+='<div class="grid"><div>'+field("稀有度","rarity",h.rarity)+"</div><div>"+field("語言版本","language",h.language||"日文")+"</div></div>";
-html+=field("評級 / 品相（例如 PSA 10）","grade",h.grade);}
+html+=field("評級 / 品相（例如 PSA 10）","grade",h.grade);
+formPhoto=h.photo||"";
+html+='<label>卡牌相片</label><div id="photoBox">'+photoBoxHtml()+'</div>';
+html+='<p class="muted">相片只保存在你部裝置，唔會上傳。此網頁版唔會自動辨認卡牌資料或自動查價，卡名、編號同估值要手動填寫（Muse 版先有自動辨認同查價）。</p>';}
 html+='<div class="grid"><div>'+field(isCard?"數量（張）":isAmt?"數量（通常填 1）":"數量","qty",h.qty,"number","any")+"</div>";
 html+="<div>"+selField(isCard?"估值貨幣":"貨幣","currency",curOptions(h.currency))+"</div></div>";
 html+='<div class="grid"><div>'+field(isCard?"每張估計現值":isAmt?"金額":"現價（每單位）","price",h.price,"number","any")+"</div>";
@@ -107,13 +116,34 @@ html+='<button class="primary" onclick="saveHolding(\''+(h.id||"")+"','"+h.kind+
 html+='<button onclick="closeSheet()" style="width:100%;margin-top:10px">取消</button>';
 if(h.id)html+='<button class="danger" style="width:100%;margin-top:10px" onclick="delItem(\'holdings\',\''+h.id+'\')">刪除</button>';
 openSheet(html);}
+
+function photoBoxHtml(){let x="";
+if(formPhoto)x+='<img class="photopreview" src="'+formPhoto+'" alt="卡牌相片">';
+x+='<div class="photobtns"><label>📷 開相機影卡<input type="file" accept="image/*" capture="environment" onchange="handleCardPhoto(this)"></label>';
+x+='<label>從相簿揀相<input type="file" accept="image/*" onchange="handleCardPhoto(this)"></label>';
+if(formPhoto)x+='<button type="button" class="danger" onclick="removeCardPhoto()">移除相片</button>';
+return x+"</div>";}
+function removeCardPhoto(){formPhoto="";document.getElementById("photoBox").innerHTML=photoBoxHtml();}
+function handleCardPhoto(input){const f=input.files&&input.files[0];input.value="";if(!f)return;
+const url=URL.createObjectURL(f);const img=new Image();
+img.onload=()=>{URL.revokeObjectURL(url);const max=800;let w=img.naturalWidth,h=img.naturalHeight;
+if(!w||!h){alert("讀唔到呢張相，請再試。");return;}
+const scale=Math.min(1,max/Math.max(w,h));w=Math.round(w*scale);h=Math.round(h*scale);
+const cv=document.createElement("canvas");cv.width=w;cv.height=h;
+cv.getContext("2d").drawImage(img,0,0,w,h);
+formPhoto=cv.toDataURL("image/jpeg",0.82);
+document.getElementById("photoBox").innerHTML=photoBoxHtml();};
+img.onerror=()=>{URL.revokeObjectURL(url);alert("讀唔到呢張相，請再試。");};
+img.src=url;}
 function saveHolding(id,kind){const name=val("name");if(!name){alert("請填名稱");return;}
 const h={id:id||uid(),kind,name,qty:Number(val("qty"))||0,price:Number(val("price"))||0,currency:val("currency"),
 cost:val("cost")===""?"":Number(val("cost")),costCurrency:val("costCurrency"),note:val("note")};
 if(kind==="card"){h.set=val("set");h.number=val("number");h.rarity=val("rarity");h.language=val("language");
-h.grade=val("grade");h.source=val("source");h.valueDate=val("valueDate");}
-const i=db.holdings.findIndex(x=>x.id===h.id);if(i>=0)db.holdings[i]=h;else db.holdings.push(h);
-save();closeSheet();render();}
+h.grade=val("grade");h.source=val("source");h.valueDate=val("valueDate");h.photo=formPhoto||"";}
+const i=db.holdings.findIndex(x=>x.id===h.id);const prev=i>=0?db.holdings[i]:null;
+if(i>=0)db.holdings[i]=h;else db.holdings.push(h);
+if(!save()){if(prev)db.holdings[i]=prev;else db.holdings=db.holdings.filter(x=>x.id!==h.id);return;}
+closeSheet();render();}
 function delItem(coll,id){if(!confirm("確定刪除？"))return;db[coll]=db[coll].filter(x=>x.id!==id);save();closeSheet();render();}
 
 function loanForm(l){l=l||{currency:"HKD",rate:"",mode:"daily",startDate:new Date().toISOString().slice(0,10)};
@@ -176,7 +206,8 @@ html+='<div class="chips">'+Object.keys(KINDS).map(k=>'<button onclick="holdingF
 const list=db.holdings.filter(h=>kindFilter==="all"||h.kind===kindFilter);
 if(!list.length)html+='<div class="card muted">未有資產，撳上面按鈕加入。</div>';
 list.forEach(h=>{const v=holdValue(h);
-html+='<div class="card" onclick="holdingForm(db.holdings.find(x=>x.id===\''+h.id+'\'))"><div class="row"><div><b>'+esc(h.name)+'</b> <span class="muted">'+KINDS[h.kind]+"</span>"+
+html+='<div class="card" onclick="holdingForm(db.holdings.find(x=>x.id===\''+h.id+'\'))"><div class="row">'+
+(h.kind==="card"&&h.photo?'<img class="thumb" src="'+h.photo+'" alt="">':"")+'<div style="flex:1;min-width:0"><b>'+esc(h.name)+'</b> <span class="muted">'+KINDS[h.kind]+"</span>"+
 '<div class="muted">'+num(h.qty)+" × "+num(h.price)+" "+h.currency+(h.currency!=="HKD"?" ≈ "+fmt(v):"")+"</div>"+
 (h.kind==="card"?'<div class="muted">'+esc([h.set,h.number,h.rarity,h.language,h.grade].filter(Boolean).join(" · "))+
 (h.source?"<br>估價來源 "+esc(h.source)+(h.valueDate?" · "+esc(h.valueDate):""):"")+"</div>":"")+
@@ -200,7 +231,7 @@ html+='<div class="card" onclick="txForm(db.transactions.find(x=>x.id===\''+t.id
 '<div class="muted">'+esc(t.date)+" · "+num(t.amount)+" "+t.currency+(t.note?" · "+esc(t.note):"")+'</div></div>'+
 '<b class="'+(t.type==="income"?"pos":"neg")+'">'+(t.type==="income"?"+":"−")+fmt(v)+"</b></div></div>";});
 return html;}
-function renderSettings(){let html='<div class="card"><h2>備份</h2><p class="muted">數據保存在此裝置瀏覽器。換手機或清除瀏覽器數據前，請先匯出備份。</p>'+
+function renderSettings(){let html='<div class="card"><h2>備份</h2><p class="muted">數據（包括卡牌相片）保存在此裝置瀏覽器，匯出備份會一併包含相片。換手機或清除瀏覽器數據前，請先匯出備份。</p>'+
 '<button class="primary" onclick="exportJSON()">匯出 JSON 備份</button>'+
 '<label style="display:block;margin-top:14px">匯入 JSON 備份<input type="file" accept=".json,application/json" onchange="importJSON(this)"></label></div>';
 html+='<div class="card"><h2>匯率設定</h2><p class="muted">自動匯率來源 open.er-api.com'+(db.fxUpdated?"，更新於 "+esc(db.fxUpdated):"")+'。手動填寫會覆寫自動匯率，留空回復自動。</p>'+
